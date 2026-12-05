@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mi Carrera">
+<meta name="theme-color" content="#0c1116">
+<title>Mi Carrera</title>
+<style>
+:root{--bg:#0c1116;--card:#172029;--tx:#f2f6f8;--mu:#8da0ae;--ac:#c6f432;--red:#ff5d5d}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,sans-serif;padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 24px);max-width:480px;margin:auto;user-select:none;-webkit-user-select:none}
+h1{font-size:20px}h2{font-size:15px;margin:22px 0 8px}
+header{display:flex;justify-content:space-between;align-items:center}
+#gps{font-size:12px;color:var(--mu);background:var(--card);padding:6px 10px;border-radius:99px}
+.big{text-align:center;padding:20px 0 12px}
+#km{font-size:clamp(76px,27vw,128px);font-weight:800;color:var(--ac);line-height:1;font-variant-numeric:tabular-nums}
+.l{font-size:12px;color:var(--mu)}.big .l{margin-top:14px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.c{background:var(--card);border-radius:14px;padding:12px;text-align:center}
+.v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}
+button{font:inherit;border:0;border-radius:16px;padding:18px;font-weight:800;font-size:18px;background:var(--card);color:var(--tx);width:100%;touch-action:manipulation}
+.go{background:var(--ac);color:#111}.stop{background:var(--red);color:#111}
+.row{display:flex;gap:8px;margin-top:12px}
+[hidden]{display:none!important}
+canvas{width:100%;height:200px;background:var(--card);border-radius:14px;margin-top:12px;display:block}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+td{padding:9px 4px;border-bottom:1px solid #25313c}td:last-child{text-align:right}
+.h{background:var(--card);border-radius:14px;padding:12px;margin-bottom:8px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+.h button{width:auto;padding:8px 12px;font-size:13px}
+label{display:flex;justify-content:space-between;align-items:center;background:var(--card);border-radius:14px;padding:12px;margin-bottom:8px}
+input[type=number]{width:80px;font:inherit;background:var(--bg);color:var(--tx);border:1px solid #334;border-radius:8px;padding:6px}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ac)}
+#msg{margin-top:10px;font-size:13px;color:#ffd166;text-align:center}
+#lock{position:fixed;inset:0;background:#000e;z-index:9;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:18px;padding:30px;text-align:center;touch-action:none}
+#lkm{font-size:84px;font-weight:800;color:var(--ac)}#lt{font-size:40px;font-weight:700}
+</style></head><body>
+<header><h1>🏃 Mi Carrera</h1><span id="gps">GPS apagado</span></header>
+<div class="big"><div id="km">0,00</div><div class="l">kilómetros</div></div>
+<div class="grid">
+<div class="c"><div class="v" id="time">00:00</div><div class="l">tiempo</div></div>
+<div class="c"><div class="v" id="pace">--:--</div><div class="l">ritmo actual /km</div></div>
+<div class="c"><div class="v" id="avg">--:--</div><div class="l">ritmo medio /km</div></div>
+<div class="c"><div class="v" id="spd">0,0</div><div class="l">km/h de media</div></div>
+<div class="c"><div class="v" id="cal">0</div><div class="l">kcal (aprox.)</div></div>
+<div class="c"><div class="v" id="max">0,0</div><div class="l">km/h máxima</div></div>
+</div>
+<div class="row"><button class="go" id="start">EMPEZAR</button></div>
+<div class="row" id="ctl" hidden><button id="pause">Pausa</button><button class="stop" id="end">Terminar</button></div>
+<div class="row" id="lockrow" hidden><button id="lockbtn">🔒 Bloquear pantalla</button></div>
+<div id="msg"></div>
+<canvas id="map"></canvas>
+<h2>Parciales por kilómetro</h2><table id="splits"></table>
+<h2>Ajustes</h2>
+<label>Tu peso (kg) <input type="number" id="weight" inputmode="numeric" min="30" max="200"></label>
+<label>Avisar por voz cada km <input type="checkbox" id="voice"></label>
+<h2>Historial</h2><div class="grid" style="margin-bottom:8px">
+<div class="c"><div class="v" id="wk">0,00</div><div class="l">km últimos 7 días</div></div>
+<div class="c"><div class="v" id="tot">0,00</div><div class="l">km en total</div></div></div>
+<div id="hist"></div>
+<div id="lock" hidden><div id="lkm"></div><div id="lt"></div><button class="go" id="unlock">Mantén pulsado para desbloquear</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$('msg').textContent='No se ha podido guardar en este navegador.'}};
+const cfg=load('cfg',{weight:70,voice:true});
+const fresh=()=>({state:'idle',dist:0,acc:0,since:0,max:0,splits:[],lastSplit:0,route:[],date:0});
+let R=fresh(),last=null,recent=[],watch=null,wake=null,tick=null;
+const elapsed=()=>R.acc+(R.state==='run'?Date.now()-R.since:0);
+const num=(n,d=2)=>n.toFixed(d).replace('.',',');
+function clock(ms){const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60),p=n=>String(n).padStart(2,'0');return (h?h+':':'')+p(m)+':'+p(s%60)}
+function pace(ms,m){if(m<20)return'--:--';const s=Math.round(ms/m);if(s>3599)return'--:--';return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+function hav(a,b){const r=Math.PI/180,x=Math.sin((b[0]-a[0])*r/2),y=Math.sin((b[1]-a[1])*r/2);return 12742000*Math.asin(Math.sqrt(x*x+Math.cos(a[0]*r)*Math.cos(b[0]*r)*y*y))}
+function onPos(p){
+ const c=p.coords,acc=Math.round(c.accuracy);
+ $('gps').textContent=(acc<=25?'🟢':'🟠')+' GPS ±'+acc+' m';
+ if(R.state!=='run'||acc>30)return;
+ const pt=[c.latitude,c.longitude],t=p.timestamp;
+ if(!last){last={pt,t};R.route.push([...pt,1]);recent=[{t,d:R.dist}];return}
+ const d=hav(last.pt,pt),dt=(t-last.t)/1000;
+ if(dt<=0||d<Math.max(4,acc*.5))return;
+ if(d/dt>9){if(dt>10)last={pt,t};return} // salto imposible del GPS
+ const before=R.dist;R.dist+=d;last={pt,t};R.route.push([...pt,0]);
+ recent.push({t,d:R.dist});while(recent.length>2&&t-recent[1].t>=25000)recent.shift();
+ const a=recent[0];if(t-a.t>=10000)R.max=Math.max(R.max,(R.dist-a.d)/((t-a.t)/1000)*3.6);
+ while(Math.floor(R.dist/1000)>R.splits.length){
+  const mark=(R.splits.length+1)*1000,now=elapsed()-(R.dist-mark)/(R.dist-before)*Math.min(dt*1000,elapsed()-R.lastSplit);
+  R.splits.push(now-R.lastSplit);R.lastSplit=now;announce()}
+ draw();render();persist();
+}
+function announce(){
+ if(navigator.vibrate)navigator.vibrate([200,100,200]);
+ if(!cfg.voice||!window.speechSynthesis)return;
+ const s=Math.round(R.splits.at(-1)/1000),n=R.splits.length;
+ const u=new SpeechSynthesisUtterance(`${n===1?'1 kilómetro':n+' kilómetros'}. Último kilómetro en ${Math.floor(s/60)} minutos ${s%60} segundos.`);u.lang='es-ES';speechSynthesis.speak(u);
+}
+function onErr(e){$('gps').textContent='🔴 Sin GPS';$('msg').textContent=e.code===1?'Permiso de ubicación denegado. Actívalo en los ajustes del navegador y recarga.':'Buscando señal GPS. Sal a cielo abierto.'}
+function gpsOn(){
+ if(!navigator.geolocation){onErr({code:2});return}
+ if(watch===null)watch=navigator.geolocation.watchPosition(p=>{if($('msg').textContent.startsWith('Buscando'))$('msg').textContent='';onPos(p)},onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+}
+function gpsOff(){if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null;$('gps').textContent='GPS apagado'}
+async function awake(){try{if(R.state==='run'&&'wakeLock'in navigator)wake=await navigator.wakeLock.request('screen')}catch{}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')awake();else persist()});
+function persist(){if(R.state!=='idle')save('active',{...R,acc:elapsed(),since:Date.now()})}
+function render(){
+ const ms=elapsed(),km=R.dist/1000;
+ $('km').textContent=num(km);$('time').textContent=$('lt').textContent=clock(ms);$('lkm').textContent=num(km)+' km';
+ $('avg').textContent=pace(ms,R.dist);
+ const a=recent[0],b=recent.at(-1);
+ $('pace').textContent=R.state==='run'&&b&&Date.now()-b.t<15000?pace(b.t-a.t,b.d-a.d):'--:--';
+ $('spd').textContent=num(ms>0&&R.dist>20?R.dist/(ms/1000)*3.6:0,1);
+ $('max').textContent=num(R.max,1);$('cal').textContent=Math.round(km*cfg.weight*1.036);
+ $('start').parentElement.hidden=R.state!=='idle';$('ctl').hidden=$('lockrow').hidden=R.state==='idle';
+ $('pause').textContent=R.state==='pause'?'▶ Seguir':'⏸ Pausa';
+ $('splits').innerHTML=R.splits.length?R.splits.map((s,i)=>`<tr><td>Km ${i+1}</td><td>${clock(s)}</td></tr>`).join(''):'<tr><td class="l">Aparecen al completar cada km.</td></tr>';
+}
+function draw(){
+ const c=$('map'),w=c.clientWidth,h=c.clientHeight,k=devicePixelRatio||1;c.width=w*k;c.height=h*k;
+ const g=c.getContext('2d');g.scale(k,k);
+ if(R.route.length<2){g.fillStyle='#8da0ae';g.font='13px system-ui';g.textAlign='center';g.fillText('Aquí se dibuja tu recorrido',w/2,h/2);return}
+ const cos=Math.cos(R.route[0][0]*Math.PI/180),xs=R.route.map(p=>p[1]*cos),ys=R.route.map(p=>-p[0]);
+ const mm=a=>a.reduce((m,v)=>[Math.min(m[0],v),Math.max(m[1],v)],[Infinity,-Infinity]),X=mm(xs),Y=mm(ys);
+ const s=Math.min((w-30)/(X[1]-X[0]||1e-6),(h-30)/(Y[1]-Y[0]||1e-6));
+ const P=i=>[w/2+(xs[i]-(X[0]+X[1])/2)*s,h/2+(ys[i]-(Y[0]+Y[1])/2)*s];
+ g.strokeStyle='#c6f432';g.lineWidth=4;g.lineJoin=g.lineCap='round';g.beginPath();
+ R.route.forEach((p,i)=>i&&!p[2]?g.lineTo(...P(i)):g.moveTo(...P(i)));g.stroke();
+ [[0,'#fff'],[R.route.length-1,'#ff5d5d']].forEach(([i,col])=>{g.fillStyle=col;g.beginPath();g.arc(...P(i),6,0,7);g.fill()});
+}
+function history(){
+ const H=load('hist',[]);
+ $('tot').textContent=num(H.reduce((s,r)=>s+r.dist,0)/1000);
+ $('wk').textContent=num(H.filter(r=>Date.now()-r.date<6048e5).reduce((s,r)=>s+r.dist,0)/1000);
+ $('hist').innerHTML=H.length?H.map((r,i)=>`<div class="h"><div><b>${num(r.dist/1000)} km · ${clock(r.acc)}</b><div class="l">${new Date(r.date).toLocaleString('es-ES',{dateStyle:'medium',timeStyle:'short'})} · ${pace(r.acc,r.dist)} /km</div></div><button data-i="${i}">Borrar</button></div>`).join(''):'<p class="l">Todavía no hay carreras guardadas.</p>';
+}
+// Botones que piden un segundo toque para confirmar
+function confirmTap(b,fn){if(b.dataset.sure){clearTimeout(+b.dataset.sure);delete b.dataset.sure;fn();return}const old=b.textContent;b.textContent='¿Seguro?';b.dataset.sure=setTimeout(()=>{delete b.dataset.sure;b.textContent=old},3000)}
+function run(){R.state='run';R.since=Date.now();last=null;recent=[];gpsOn();awake();clearInterval(tick);let n=0;tick=setInterval(()=>{render();if(++n%10===0)persist()},500);render()}
+function halt(){R.acc=elapsed();R.state='pause';last=null;clearInterval(tick);wake?.release().catch(()=>{});persist();render()}
+$('start').onclick=()=>{R=fresh();R.date=Date.now();$('msg').textContent='';if(window.speechSynthesis&&cfg.voice)speechSynthesis.speak(new SpeechSynthesisUtterance(' '));run();draw()};
+$('pause').onclick=()=>R.state==='run'?halt():run();
+$('end').onclick=e=>confirmTap(e.target,()=>{
+ if(R.state==='run')halt();
+ if(R.dist>20){const H=load('hist',[]);H.unshift({date:R.date,dist:R.dist,acc:R.acc,splits:R.splits});save('hist',H);$('msg').textContent='✅ Carrera guardada en el historial.'}else $('msg').textContent='Carrera demasiado corta: no se ha guardado.';
+ try{localStorage.removeItem('active')}catch{}
+ R.state='idle';gpsOff();e.target.textContent='Terminar';render();history()});
+$('hist').onclick=e=>{const b=e.target.closest('button');if(b)confirmTap(b,()=>{const H=load('hist',[]);H.splice(+b.dataset.i,1);save('hist',H);history()})};
+$('lockbtn').onclick=()=>$('lock').hidden=false;
+let hold;$('unlock').onpointerdown=()=>hold=setTimeout(()=>$('lock').hidden=true,1200);
+['pointerup','pointerleave','pointercancel'].forEach(ev=>$('unlock').addEventListener(ev,()=>clearTimeout(hold)));
+$('unlock').oncontextmenu=e=>e.preventDefault();
+$('weight').value=cfg.weight;$('voice').checked=cfg.voice;
+$('weight').onchange=e=>{const v=+e.target.value;if(v>=30&&v<=200)cfg.weight=v;e.target.value=cfg.weight;save('cfg',cfg);render()};
+$('voice').onchange=e=>{cfg.voice=e.target.checked;save('cfg',cfg)};
+const saved=load('active',null);
+if(saved){R={...saved,state:'pause'};$('msg').textContent='Tienes una carrera a medias. Pulsa Seguir o Terminar.'}
+addEventListener('pagehide',persist);addEventListener('resize',draw);
+render();draw();history();
+</script></body></html>
